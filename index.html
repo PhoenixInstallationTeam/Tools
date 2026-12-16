@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Repository File Index</title>
+  <style>
+    body { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: #0d1117; color: #c9d1d9; max-width: 960px; margin: 2rem auto; padding: 0 1rem; }
+    h1 { font-size: 1.25rem; border-bottom: 1px solid #30363d; padding-bottom: 0.75rem; }
+    .controls { display: flex; gap: 0.75rem; margin-bottom: 1rem; }
+    input { flex: 1; padding: 0.5rem 0.75rem; background: #161b22; border: 1px solid #30363d; color: #c9d1d9; border-radius: 6px; font-family: inherit; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+    th, td { text-align: left; padding: 0.6rem 0.5rem; border-bottom: 1px solid #21262d; }
+    th { color: #8b949e; }
+    a { color: #58a6ff; text-decoration: none; cursor: pointer; }
+    a:hover { text-decoration: underline; }
+    button { background: #21262d; color: #c9d1d9; border: 1px solid #30363d; border-radius: 4px; padding: 0.25rem 0.6rem; cursor: pointer; font-family: inherit; font-size: 0.8rem; }
+    button:hover { background: #30363d; }
+    .size { color: #8b949e; white-space: nowrap; }
+    .actions { display: flex; gap: 0.4rem; }
+  </style>
+</head>
+<body>
+  <h1 id="header">Index of /</h1>
+  <div class="controls">
+    <input type="text" id="filter" placeholder="Filter files by path or extension..." />
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th>File Path</th>
+        <th>Size</th>
+        <th>Actions</th>
+      </tr>
+    </thead>
+    <tbody id="file-list">
+      <tr><td colspan="3">Loading repository files...</td></tr>
+    </tbody>
+  </table>
+
+  <script>
+    const hostParts = window.location.hostname.split('.');
+    const pathParts = window.location.pathname.split('/').filter(Boolean);
+    const owner = hostParts[0];
+    const repo = pathParts[0] || `${owner}.github.io`;
+
+    document.getElementById('header').textContent = `Index of /${repo}/`;
+
+    function formatBytes(bytes) {
+      if (!bytes) return '0 B';
+      const units = ['B', 'KB', 'MB', 'GB'];
+      const i = Math.floor(Math.log(bytes) / Math.log(1024));
+      return `${(bytes / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
+    }
+
+    async function forceDownload(rawUrl, filename) {
+      const res = await fetch(rawUrl);
+      const blob = await res.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(blobUrl);
+    }
+
+    async function loadFiles() {
+      const tbody = document.getElementById('file-list');
+      try {
+        const repoRes = await fetch(`https://api.github.com/repos/${owner}/${repo}`);
+        if (!repoRes.ok) throw new Error('Repository not found or is private.');
+        const { default_branch } = await repoRes.json();
+
+        const treeRes = await fetch(`https://api.github.com/repos/${owner}/${repo}/git/trees/${default_branch}?recursive=1`);
+        const { tree } = await treeRes.json();
+
+        const files = tree.filter(item => item.type === 'blob' && item.path !== 'index.html');
+
+        function render(filterText = '') {
+          const query = filterText.toLowerCase();
+          const filtered = files.filter(f => f.path.toLowerCase().includes(query));
+          tbody.innerHTML = '';
+
+          if (!filtered.length) {
+            tbody.innerHTML = '<tr><td colspan="3">No matching files found.</td></tr>';
+            return;
+          }
+
+          for (const file of filtered) {
+            const encodedPath = file.path.split('/').map(encodeURIComponent).join('/');
+            const rawUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${default_branch}/${encodedPath}`;
+            const fileName = file.path.split('/').pop();
+
+            const tr = document.createElement('tr');
+            tr.innerHTML = `
+              <td><a href="${rawUrl}" target="_blank" rel="noopener">${file.path}</a></td>
+              <td class="size">${formatBytes(file.size)}</td>
+              <td class="actions">
+                <button class="dl-btn">Download</button>
+                <button class="copy-btn">Copy Link</button>
+              </td>
+            `;
+
+            tr.querySelector('.dl-btn').onclick = () => forceDownload(rawUrl, fileName);
+            tr.querySelector('.copy-btn').onclick = (e) => {
+              navigator.clipboard.writeText(rawUrl);
+              e.target.textContent = 'Copied!';
+              setTimeout(() => (e.target.textContent = 'Copy Link'), 1500);
+            };
+
+            tbody.appendChild(tr);
+          }
+        }
+
+        render();
+        document.getElementById('filter').addEventListener('input', (e) => render(e.target.value));
+      } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="3">Error: ${err.message}</td></tr>`;
+      }
+    }
+
+    loadFiles();
+  </script>
+</body>
+</html>
